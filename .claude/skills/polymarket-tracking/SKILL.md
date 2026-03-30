@@ -8,7 +8,7 @@ description: Track Polymarket prediction market prices and trades. Use when the 
 Fetches minutely price history and trade data from Polymarket, then stores it in a token-efficient three-tier layout:
 
 - `data/index.json` — market metadata only (tiny, always read)
-- `data/prices/{conditionId}.jsonl` — append-only price log (never read during update)
+- `data/prices/{conditionId}.csv` — append-only price log, CSV with header `t,p` (never read during update)
 - `data/bets/{conditionId}.json` — columnar bet arrays (read/write only when new bets exist)
 
 ## Workflow
@@ -93,14 +93,21 @@ elif index["markets"][cid]["status"] == "inactive":
 
 **5c. Append prices — zero read cost**
 
-Since `since_ts` equals `latest_timestamp`, new price points are always beyond stored history. No deduplication or file read needed — simply append new lines:
+Since `since_ts` equals `latest_timestamp`, new price points are always beyond stored history. No deduplication or file read needed — simply append new CSV rows:
 
 ```bash
 mkdir -p data/prices
-printf '{"t":1700000060,"p":0.66}\n{"t":1700000120,"p":0.64}\n' >> data/prices/{conditionId}.jsonl
+
+# Create file with header if it doesn't exist yet
+if [ ! -f "data/prices/{conditionId}.csv" ]; then
+  echo "t,p" > "data/prices/{conditionId}.csv"
+fi
+
+# Append one row per price point: unix_timestamp,probability
+printf '1700000060,0.6600\n1700000120,0.6400\n' >> "data/prices/{conditionId}.csv"
 ```
 
-Build the printf argument by serialising each new price point as compact JSON on its own line.
+Build the printf argument by formatting each new price point as `{t},{p:.4f}\n`.
 
 Update the index entry:
 ```python
@@ -189,7 +196,7 @@ Markets with no data   : {list of questions that returned empty history and empt
 data/
   index.json                 ← always read; O(markets) size regardless of history
   prices/
-    {conditionId}.jsonl      ← append-only; pd.read_json(path, lines=True) for plotting
+    {conditionId}.csv        ← append-only; header: t,p; pd.read_csv(path) for plotting
   bets/
     {conditionId}.json       ← columnar; pd.DataFrame(json.load(f)) for plotting
 ```
@@ -197,8 +204,10 @@ data/
 Plotting prices:
 ```python
 import pandas as pd
-df = pd.read_json("data/prices/{conditionId}.jsonl", lines=True)
+df = pd.read_csv("data/prices/{conditionId}.csv")
 # df has columns: t (Unix timestamp), p (probability 0–1)
+df["dt"] = pd.to_datetime(df["t"], unit="s", utc=True)
+df.plot(x="dt", y="p")
 ```
 
 Plotting bets:
